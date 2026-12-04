@@ -1,13 +1,134 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>IdRef ISIL Resolver</title>
-  </head>
-  <body>
-    <h1>IdRef ISIL Resolver</h1>
-    <p>Resolve French IdRef for a given ISIL.</p>
-    <p>The resolver is not yet available.</p>
-  </body>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Französisches ISIL zu IdRef</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 46rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+    label { display: block; font-weight: 650; margin-bottom: .4rem; }
+    input { box-sizing: border-box; width: min(100%, 28rem); padding: .65rem; font: inherit; }
+    button { padding: .68rem 1rem; font: inherit; cursor: pointer; margin-left: .35rem; }
+    #status { margin-top: 1.2rem; white-space: pre-wrap; }
+    .hint { opacity: .75; font-size: .92rem; }
+    a { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>Französisches ISIL zu IdRef</h1>
+  <p>Gibt eine französische ISIL ein. Die RCR-Nummer wird bei der Suche in IdRef verwendet.</p>
+
+  <form id="lookup-form">
+    <label for="isil">Französisches ISIL</label>
+    <input id="isil" name="isil" type="text"
+           placeholder="FR-740106201" autocomplete="off" required>
+    <button type="submit">In IdRef suchen</button>
+  </form>
+
+  <p class="hint">Bei genau einem Treffer erfolgt die Weiterleitung zur IdRef-Normdatei. Bei keinem oder mehreren Treffern wird das Ergebnis hier angezeigt.</p>
+  <div id="status" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const form = document.getElementById("lookup-form");
+  const input = document.getElementById("isil");
+  const status = document.getElementById("status");
+
+  async function lookup() {
+    status.textContent = "";
+
+    // Französische ISIL: FR- gefolgt von der RCR-Nummer.
+    const match = input.value.trim().toUpperCase().match(/^FR-(\d{9})$/);
+    if (!match) {
+      status.textContent = "Bitte eine französische ISIL im Format FR-740106201 eingeben.";
+      return;
+    }
+
+    const rcr = match[1];
+    const params = new URLSearchParams({
+      q: `rcr_t:${rcr}`,
+      version: "2.2",
+      start: "0",
+      rows: "10",
+      indent: "on",
+      fl: "ppn_z,recordtype_z,affcourt_z"
+    });
+    const url = `https://www.idref.fr/Sru/Solr?${params.toString()}`;
+
+    status.textContent = `Suche nach RCR ${rcr} in IdRef …`;
+
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: { "Accept": "application/xml, text/xml" },
+        mode: "cors"
+      });
+
+      if (!response.ok) {
+        throw new Error(`IdRef antwortet mit HTTP ${response.status}.`);
+      }
+
+      const xmlText = await response.text();
+      const xml = new DOMParser().parseFromString(xmlText, "application/xml");
+      if (xml.querySelector("parsererror")) {
+        throw new Error("Die Antwort von IdRef konnte nicht als XML gelesen werden.");
+      }
+
+      const result = xml.querySelector('result[name="response"]');
+      const docs = result ? Array.from(result.children).filter(node => node.tagName === "doc") : [];
+      const total = Number(result?.getAttribute("numFound") || 0);
+
+      if (total === 0 || docs.length === 0) {
+        status.textContent = `Keine IdRef-Normdatei für ${input.value.trim()} gefunden.`;
+        return;
+      }
+
+      const records = docs.map(doc => ({
+        ppn: doc.querySelector('str[name="ppn_z"]')?.textContent?.trim(),
+        label: doc.querySelector('str[name="affcourt_z"]')?.textContent?.trim() || ""
+      })).filter(record => record.ppn);
+
+      if (total === 1 && records.length === 1) {
+        const target = `https://www.idref.fr/${encodeURIComponent(records[0].ppn)}`;
+        status.textContent = `Eindeutiger Treffer: ${records[0].ppn}. Weiterleitung …`;
+        window.location.assign(target);
+        return;
+      }
+
+      const heading = document.createElement("p");
+      heading.textContent = `${total} Treffer gefunden. Es erfolgt keine automatische Weiterleitung:`;
+      const list = document.createElement("ul");
+      for (const record of records) {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = `https://www.idref.fr/${encodeURIComponent(record.ppn)}`;
+        link.textContent = `${record.ppn}${record.label ? " – " + record.label : ""}`;
+        item.appendChild(link);
+        list.appendChild(item);
+      }
+      status.replaceChildren(heading, list);
+    } catch (error) {
+      status.textContent =
+        "Die Suche konnte nicht ausgeführt werden.\n\n" +
+        (error instanceof TypeError
+          ? "Der Browser konnte die IdRef-Antwort nicht abrufen. Bitte CORS bzw. die Browser-Konsole prüfen."
+          : error.message);
+    }
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    lookup();
+  });
+
+  // Bei Aufruf mit ?isil=FR-... die Suche automatisch starten.
+  const requestedIsil = new URLSearchParams(window.location.search).get("isil");
+  if (requestedIsil) {
+    input.value = requestedIsil;
+    lookup();
+  }
+})();
+</script>
+</body>
 </html>
